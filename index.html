@@ -240,8 +240,7 @@ dialog::backdrop{background:rgba(5,7,12,.65);backdrop-filter:blur(3px)}
 .settings .row{display:flex;gap:8px;flex-wrap:wrap}
 hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 
-#banner:not(:empty){background:color-mix(in srgb,var(--warn) 18%,var(--panel));border-bottom:1px solid var(--line)}
-#banner .wrap,#storeBanner .wrap{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;font-size:14px}
+#storeBanner .wrap{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;font-size:14px}
 #storeBanner:not(:empty){background:color-mix(in srgb,var(--danger) 22%,var(--panel));border-bottom:1px solid var(--danger)}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(30px);opacity:0;background:var(--text);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;font-size:14px;transition:.2s;pointer-events:none;z-index:50;max-width:90vw}
 #toast.show{opacity:1;transform:translateX(-50%)}
@@ -278,7 +277,6 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
   <button id="btnSettings" class="icon-btn" type="button" title="Speichern &amp; Einstellungen" aria-label="Einstellungen">⚙︎</button>
 </div></header>
 <div id="storeBanner" role="alert"></div>
-<div id="banner"></div>
 <nav class="subnav"><div class="wrap" id="subnav"></div></nav>
 <main><div class="wrap" id="view"></div></main>
 <footer><div class="wrap">Kartendaten &amp; Bilder: <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a> · Pocket-Packs &amp; Raten: <a href="https://github.com/flibustier/pokemon-tcg-pocket-database" target="_blank" rel="noopener">pokemon-tcg-pocket-database</a> · Inoffizielles Fan-Tool, Pokémon © Nintendo/Creatures/GAME FREAK.</div></footer>
@@ -426,7 +424,7 @@ function storageOk() {
 $('#storeBanner').addEventListener('click', e => {
   const a = e.target.dataset && e.target.dataset.sb;
   if (a === 'export') exportCol();
-  if (a === 'retry') { queueSave('collection', col); queueSave('dirty', dirty); if (gh) queueSave('gh', gh); if (ghSeen) queueSave('ghSeen', ghSeen); }
+  if (a === 'retry') { queueSave('collection', col); queueSave('dirty', dirty); queueSave('prices', prices); }
 });
 window.addEventListener('beforeunload', e => { if (pendingSaves.size || flushing || (storeErr && db)) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -450,22 +448,22 @@ async function initStore() {
   let stored = null;
   if (db) {
     try {
-      const [c, d, g, s] = await Promise.all(['collection', 'dirty', 'gh', 'ghSeen'].map(k => idbGet('kv', k)));
-      stored = c || null; dirty = !!d; gh = g || null; ghSeen = s || null;
+      const [c, d, pr] = await Promise.all(['collection', 'dirty', 'prices'].map(k => idbGet('kv', k)));
+      stored = c || null; dirty = !!d; prices = (pr && typeof pr === 'object') ? pr : {};
+      // Reste des alten eigenen GitHub-Syncs (bis 02.11.2026) entfernen
+      idbTx('kv', 'readwrite', st => { st.delete('gh'); st.delete('ghSeen'); }).catch(() => { });
     } catch (e) { storageFail(e); }
   }
 
   // Migration aus dem localStorage (Version vor der Umstellung)
-  const oldCol = LS.get(OLD_KEYS.collection, null), oldGh = LS.get(OLD_KEYS.gh, null);
+  const oldCol = LS.get(OLD_KEYS.collection, null);
   const writes = [];
   let useOld = false;
   if (oldCol && (!stored || (oldCol.updated || '') > (stored.updated || ''))) {
     useOld = true; stored = oldCol;
-    dirty = !!LS.get(OLD_KEYS.dirty, false); ghSeen = LS.get(OLD_KEYS.ghSeen, null);
-    writes.push(['collection', oldCol], ['dirty', dirty], ['ghSeen', ghSeen]);
+    dirty = !!LS.get(OLD_KEYS.dirty, false);
+    writes.push(['collection', oldCol], ['dirty', dirty]);
   }
-  const useOldGh = !!(oldGh && !gh);
-  if (useOldGh) { gh = oldGh; writes.push(['gh', oldGh]); }
   if (db && writes.length) {
     try {
       await idbTx('kv', 'readwrite', s => { for (const [k, v] of writes) s.put(v, k); });
@@ -473,14 +471,13 @@ async function initStore() {
       const verified = writes.every(([, v], i) => JSON.stringify(back[i] ?? null) === JSON.stringify(v ?? null));
       if (!verified) throw new Error('Prüfung nach der Übernahme fehlgeschlagen');
       if (useOld) for (const k of ['collection', 'dirty', 'ghSeen']) try { localStorage.removeItem(OLD_KEYS[k]); } catch { }
-      if (useOldGh) try { localStorage.removeItem(OLD_KEYS.gh); } catch { }
       if (useOld) setTimeout(() => toast('Sammlung in die neue Datenbank übernommen ✓'), 600);
     } catch (e) { storageFail(e); }  // alte Schlüssel bleiben dann unangetastet
   } else if (db && oldCol) {
     // Datenbank ist bereits neuer – der alte Stand ist überholt
     for (const k of ['collection', 'dirty', 'ghSeen']) try { localStorage.removeItem(OLD_KEYS[k]); } catch { }
   }
-  if (db && oldGh && !useOldGh) try { localStorage.removeItem(OLD_KEYS.gh); } catch { }
+  if (db) for (const k of [OLD_KEYS.gh, OLD_KEYS.ghSeen]) try { localStorage.removeItem(k); } catch { }   // alter Token/Stand des früheren Syncs
 
   // Alter API-Zwischenspeicher (nur eigene, eindeutig erkennbare Schlüssel) – lässt sich jederzeit neu laden
   try {
@@ -494,8 +491,8 @@ async function initStore() {
   if (oldSettings && LS.get(SETTINGS_KEY, null) == null) { Object.assign(S, oldSettings); if (LS.set(SETTINGS_KEY, S)) try { localStorage.removeItem(OLD_KEYS.settings); } catch { } }
   else if (oldSettings) try { localStorage.removeItem(OLD_KEYS.settings); } catch { }
 
-  hadLocal = !!stored;
   col = normalizeCol(stored);
+  if (movePrices(col)) migratedPrices = true;
 
   if (navigator.storage && navigator.storage.persist) {
     navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => { });
@@ -545,12 +542,25 @@ function normalizeCol(d) {
   }
   return c;
 }
-let col = emptyCol(), hadLocal = false, dirty = false, gh = null, ghSeen = null;
+let col = emptyCol(), dirty = false, prices = {}, migratedPrices = false;
+
+/* Cardmarket-Preise sind abgeleitete Daten: nur lokal (IndexedDB „prices“), nicht im Sync.
+   Bis 11.11.2026 standen sie als „price“ in den Sammlungseinträgen – movePrices() holt sie dort heraus. */
+const priceFrom = cm => cm ? { trend: cm.trend ?? cm.avg ?? null, avg30: cm.avg30 ?? null, trendHolo: cm['trend-holo'] ?? null, at: cm.updated || new Date().toISOString() } : null;
+function setPrice(id, p) { if (!p) return; prices[id] = p; queueSave('prices', prices); }
+function movePrices(c) {
+  let n = 0;
+  for (const [id, e] of Object.entries(c.tcg || {})) {
+    if (!e || !e.price) continue;
+    if (!prices[id] || (e.price.at || '') > (prices[id].at || '')) prices[id] = e.price;
+    delete e.price; n++;
+  }
+  if (n) queueSave('prices', prices);
+  return n;
+}
 
 function persist() { return queueSave('collection', col); }
 function setDirty(v) { dirty = v; queueSave('dirty', v); updateSyncState(); }
-function setGh(cfg) { gh = cfg; queueSave('gh', cfg); }
-function setSeen(v) { ghSeen = v; queueSave('ghSeen', v); }
 function saveCol() {
   col.updated = new Date().toISOString();
   persist(); setDirty(true); scheduleAutoSync();
@@ -563,7 +573,6 @@ function saveCol() {
 let SYNC = null, syncStatus = 'off';
 function scheduleAutoSync() { if (SYNC) SYNC.changed(); }
 function initSync() {
-  if (gh && gh.token) setGh(null);   // alten Token aus dem früheren Sync nicht weiter aufbewahren
   if (!window.ToolSync) return;
   SYNC = ToolSync.create({
     tool: 'kartenbinder',
@@ -577,15 +586,29 @@ function initSync() {
     get: () => ({ tcg: col.tcg, pocket: col.pocket, wishTcg: col.wish.tcg, wishPocket: col.wish.pocket, decks: col.decks, updated: col.updated }),
     apply: async d => {
       col = normalizeCol({ schema: 1, updated: d.updated || col.updated, tcg: d.tcg, pocket: d.pocket, wish: { tcg: d.wishTcg, pocket: d.wishPocket }, decks: d.decks });
+      movePrices(col);   // Einträge älterer Geräte können noch Preise enthalten
       storeErr = null;
       await persist();
-      route();
+      rerenderAfterSync();
       return !storeErr;
     },
     onStatus: st => { syncStatus = st; if (st === 'ok') { dirty = false; queueSave('dirty', false); } updateSyncState(); }
   });
   SYNC.start();
+  if (migratedPrices) { migratedPrices = false; SYNC.changed(); }
 }
+/* Nach einem Abgleich neu zeichnen – aber nicht, solange getippt wird oder ein Dialog offen ist */
+let rerenderPending = false;
+const userBusy = () => modal.open || $('#settingsDlg').open || (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox');
+function rerenderAfterSync() {
+  if (userBusy()) { rerenderPending = true; return; }
+  rerenderPending = false;
+  const y = window.scrollY;
+  route({ keepScroll: true });
+  for (const t of [0, 150, 600]) setTimeout(() => window.scrollTo(0, y), t);
+}
+const flushRerender = () => setTimeout(() => { if (rerenderPending && !userBusy()) rerenderAfterSync(); }, 50);
+document.addEventListener('focusout', flushRerender);
 function updateSyncState() {
   const el = $('#syncState');
   el.className = 'sync';
@@ -596,7 +619,6 @@ function updateSyncState() {
   } else if (dirty) { el.textContent = '● Nur in diesem Browser'; el.classList.add('dirty'); }
   else el.textContent = 'Gespeichert';
 }
-function showBanner(html) { $('#banner').innerHTML = html ? `<div class="wrap">${html}</div>` : ''; }
 
 /* export / import */
 function exportCol() {
@@ -612,11 +634,41 @@ $('#importFile').addEventListener('change', async e => {
     const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
     if (!isObj(raw) || !(isObj(raw.tcg) || isObj(raw.pocket))) throw new Error('Das ist keine Kartenbinder-Sammlung (sammlung.json).');
     const d = normalizeCol(raw);
-    const n = Object.keys(d.tcg).length + Object.keys(d.pocket).length;
-    if (!confirm(`Datei enthält ${n} Karten-Einträge. Aktuelle Sammlung in diesem Browser ersetzen?`)) return;
-    col = d; saveCol(); $('#settingsDlg').close(); route(); toast('Importiert ✓');
+    movePrices(d);
+    const nT = Object.keys(d.tcg).length, nP = Object.keys(d.pocket).length, nW = Object.keys(d.wish.tcg).length + Object.keys(d.wish.pocket).length;
+    const synced = !!(SYNC && SYNC.configured);
+    $('#settingsBody').innerHTML = `<div class="settings">
+      <h2>Datei importieren</h2>
+      <p>Die Datei enthält ${nf(nT)} Sammelkarten, ${nf(nP)} Pocket-Karten, ${nf(nW)} Wünsche und ${nf(d.decks.length)} Decks${d.updated ? ' (Stand ' + new Date(d.updated).toLocaleString('de-DE') + ')' : ''}.</p>
+      <p><b>Zusammenführen</b> übernimmt aus der Datei, was hier fehlt oder höher ist. Nichts wird gelöscht.</p>
+      <p><b>Ersetzen</b> macht die Datei zum neuen Stand. Was nicht in der Datei steht, wird gelöscht${synced ? ' – <b style="color:var(--danger)">über den Sync auf allen Geräten</b>' : ''}.</p>
+      <div class="row"><button class="btn primary" id="imMerge">Zusammenführen (empfohlen)</button><button class="btn" id="imReplace">Ersetzen</button><button class="btn" id="imCancel">Abbrechen</button></div></div>`;
+    if (!$('#settingsDlg').open) $('#settingsDlg').showModal();
+    $('#imCancel').onclick = () => $('#settingsDlg').close();
+    $('#imMerge').onclick = () => { const n = mergeCol(d); saveCol(); $('#settingsDlg').close(); route(); toast(`Zusammengeführt ✓ (${nf(n)} Einträge übernommen oder erhöht)`); };
+    $('#imReplace').onclick = () => {
+      if (!confirm(synced ? 'Wirklich ersetzen? Einträge, die nicht in der Datei stehen, werden auf allen Geräten gelöscht.' : 'Wirklich ersetzen? Einträge, die nicht in der Datei stehen, werden gelöscht.')) return;
+      col = d; saveCol(); $('#settingsDlg').close(); route(); toast('Ersetzt ✓');
+    };
   } catch (err) { toast('Datei konnte nicht gelesen werden: ' + err.message, true); }
 });
+/* Import „Zusammenführen“: nie etwas löschen, Anzahlen nur erhöhen */
+function mergeCol(d) {
+  let n = 0;
+  for (const [id, e] of Object.entries(d.tcg)) {
+    const cur = col.tcg[id];
+    if (!cur) { col.tcg[id] = e; n++; continue; }
+    let up = false; cur.v = cur.v || {};
+    for (const [k, v] of Object.entries(e.v || {})) if ((+v || 0) > (+cur.v[k] || 0)) { cur.v[k] = +v; up = true; }
+    for (const k of ['note', 'cond', 'lng']) if (!cur[k] && e[k]) { cur[k] = e[k]; up = true; }
+    if (up) n++;
+  }
+  for (const [k, v] of Object.entries(d.pocket)) if ((+v || 0) > (+col.pocket[k] || 0)) { col.pocket[k] = +v; n++; }
+  for (const k of ['tcg', 'pocket']) for (const [id, w] of Object.entries(d.wish[k])) if (!col.wish[k][id]) { col.wish[k][id] = w; n++; }
+  const ids = new Set(col.decks.map(x => x.id));
+  for (const dk of d.decks) if (dk.id && !ids.has(dk.id)) { col.decks.push(dk); n++; }
+  return n;
+}
 
 function openSettings() {
   const dlg = $('#settingsDlg');
@@ -650,6 +702,7 @@ $('#syncState').onclick = () => (SYNC && SYNC.configured) ? SYNC.syncNow() : (lo
 const modal = $('#modal');
 function openModal(html) { $('#modalBody').innerHTML = html; if (!modal.open) modal.showModal(); }
 for (const d of document.querySelectorAll('dialog')) {
+  d.addEventListener('close', () => typeof flushRerender === 'function' && flushRerender());
   d.addEventListener('click', e => { if (e.target === d || e.target.classList.contains('m-close')) d.close(); });
 }
 
@@ -710,7 +763,7 @@ const SUB = {
   tcg: [['', 'Meine Sammlung'], ['sets', 'Sets'], ['wish', 'Wunschliste'], ['search', 'Suche']],
   pocket: [['', 'Sets & Fortschritt'], ['all', 'Alle Karten'], ['packs', 'Pack-Berater'], ['decks', 'Decks'], ['wish', 'Wunschliste'], ['search', 'Suche']],
 };
-function route() {
+function route(opt) {
   const h = location.hash.replace(/^#\/?/, '') || 'pocket';
   const [path, qs] = h.split('?');
   const parts = path.split('/').map(decodeURIComponent);
@@ -722,7 +775,7 @@ function route() {
   const subOn = sub === 'set' ? (sec === 'tcg' ? 'sets' : '') : sub === 'deck' ? 'decks' : sub;
   $('#subnav').innerHTML = SUB[sec].map(([k, l]) => `<a href="#/${sec}${k ? '/' + k : ''}" class="${k === subOn ? 'on' : ''}">${l}</a>`).join('');
   V.onclick = null; V.oninput = null; V.onchange = null;
-  window.scrollTo(0, 0);
+  if (!(opt && opt.keepScroll)) window.scrollTo(0, 0);
   if (sec === 'tcg') {
     if (sub === 'sets') viewTcgSets();
     else if (sub === 'set') viewTcgSet(parts[2]);
@@ -757,8 +810,8 @@ const isWishT = id => !!col.wish.tcg[id];
 const enBase = (serie, set, localId) => serie ? `https://assets.tcgdex.net/en/${serie}/${set}/${localId}` : '';
 function tcgSrcs(base, en, q = 'low') { return [base && `${base}/${q}.webp`, en && en !== base && `${en}/${q}.webp`]; }
 function setCounts() { const m = {}; for (const e of Object.values(col.tcg)) if (tcgTotal(e) > 0) m[e.set] = (m[e.set] || 0) + 1; return m; }
-function entryValue(e) {
-  const p = e.price; if (!p) return null;
+function entryValue(id) {
+  const e = col.tcg[id], p = e && (prices[id] || e.price); if (!p) return null;
   let sum = 0, any = false;
   for (const [k, n] of Object.entries(e.v || {})) {
     if (!n) continue;
@@ -786,9 +839,9 @@ async function fillTcgDetails(id) {
       const c = await getJSON(`${TDX}/${l}/cards/${encodeURIComponent(id)}`);
       const cm = c.pricing && c.pricing.cardmarket, cur = col.tcg[id];
       if (!cur) return;
-      if (cm) cur.price = { trend: cm.trend ?? cm.avg ?? null, avg30: cm.avg30 ?? null, trendHolo: cm['trend-holo'] ?? null, at: cm.updated || new Date().toISOString() };
-      if (c.rarity) cur.rarity = c.rarity;
-      persist(); scheduleAutoSync(); return;
+      setPrice(id, priceFrom(cm));
+      if (c.rarity && cur.rarity !== c.rarity) { cur.rarity = c.rarity; persist(); scheduleAutoSync(); }
+      return;
     } catch { }
   }
 }
@@ -808,7 +861,7 @@ function viewTcgCollection() {
     let copies = 0, value = 0, priced = 0, oldest = null;
     for (const id of ids) {
       const e = col.tcg[id]; copies += tcgTotal(e);
-      const v = entryValue(e); if (v != null) { value += v; priced++; if (!oldest || e.price.at < oldest) oldest = e.price.at; }
+      const v = entryValue(id); if (v != null) { value += v; priced++; const at = prices[id] && prices[id].at; if (at && (!oldest || at < oldest)) oldest = at; }
     }
     const nSets = new Set(ids.map(id => col.tcg[id].set)).size;
     if (!ids.length) {
@@ -825,7 +878,7 @@ function viewTcgCollection() {
       if ((e.added || '') > groups[e.set].last) groups[e.set].last = e.added || '';
     }
     const order = Object.entries(groups).sort((a, b) => b[1].last.localeCompare(a[1].last));
-    const CS = { added: (a, b) => (col.tcg[b].added || '').localeCompare(col.tcg[a].added || ''), name: (a, b) => col.tcg[a].name.localeCompare(col.tcg[b].name, 'de'), value: (a, b) => (entryValue(col.tcg[b]) ?? -1) - (entryValue(col.tcg[a]) ?? -1) };
+    const CS = { added: (a, b) => (col.tcg[b].added || '').localeCompare(col.tcg[a].added || ''), name: (a, b) => col.tcg[a].name.localeCompare(col.tcg[b].name, 'de'), value: (a, b) => (entryValue(b) ?? -1) - (entryValue(a) ?? -1) };
     const sortMode = CS[S.colSort] ? S.colSort : 'set';
     V.innerHTML = `
       <div class="stats">
@@ -840,7 +893,7 @@ function viewTcgCollection() {
         <button class="btn" id="btnPrices">↻ Preise aktualisieren</button>
         <span class="muted" style="font-size:13px">${oldest ? 'Cardmarket-Trend, Stand ab ' + fmtDate(oldest) : 'Preise: Cardmarket-Trend via TCGdex'}</span>
       </div>
-      ${sortMode !== 'set' ? (flat.length ? `<div class="grid">${flat.sort(CS[sortMode]).map(id => tcgEntryTile(id).replace('</button>', `<div class="sub">${esc(col.tcg[id].setName || col.tcg[id].set)}${sortMode === 'value' && entryValue(col.tcg[id]) != null ? ' · ' + eur(entryValue(col.tcg[id])) : ''}</div></button>`)).join('')}</div>` : '<div class="empty">Keine Treffer.</div>')
+      ${sortMode !== 'set' ? (flat.length ? `<div class="grid">${flat.sort(CS[sortMode]).map(id => tcgEntryTile(id).replace('</button>', `<div class="sub">${esc(col.tcg[id].setName || col.tcg[id].set)}${sortMode === 'value' && entryValue(id) != null ? ' · ' + eur(entryValue(id)) : ''}</div></button>`)).join('')}</div>` : '<div class="empty">Keine Treffer.</div>')
         : order.map(([set, g]) => `<div class="group-title"><h2>${esc(g.name || set)}</h2><a href="#/tcg/set/${encodeURIComponent(set)}">${g.ids.length} Karten · Set öffnen →</a></div>
         <div class="grid">${g.ids.sort((a, b) => natCmp(col.tcg[a].num, col.tcg[b].num)).map(tcgEntryTile).join('')}</div>`).join('') || '<div class="empty">Keine Treffer.</div>'}`;
     $('#sort', V).onchange = e => { S.colSort = e.target.value; saveSettings(); draw(); };
@@ -850,21 +903,23 @@ function viewTcgCollection() {
   };
   async function refreshPrices() {
     const btn = $('#btnPrices', V); const ids = Object.keys(col.tcg);
-    btn.disabled = true; let done = 0;
+    btn.disabled = true; let done = 0, changed = false;
     await pool(ids, 6, async id => {
       const e = col.tcg[id];
       for (const l of [e.cardLang || S.tcgLang, 'en']) {
         try {
           const c = await getJSON(`${TDX}/${l}/cards/${encodeURIComponent(id)}`);
-          const cm = c.pricing && c.pricing.cardmarket;
-          if (cm) e.price = { trend: cm.trend ?? cm.avg ?? null, avg30: cm.avg30 ?? null, trendHolo: cm['trend-holo'] ?? null, at: cm.updated || new Date().toISOString() };
-          if (c.rarity) e.rarity = c.rarity;
+          const p = priceFrom(c.pricing && c.pricing.cardmarket); if (p) prices[id] = p;
+          const cur = col.tcg[id];
+          if (cur && c.rarity && cur.rarity !== c.rarity) { cur.rarity = c.rarity; changed = true; }
           break;
         } catch { }
       }
       btn.textContent = `Lade Preise … ${++done}/${ids.length}`;
     });
-    saveCol(); toast('Preise aktualisiert'); draw();
+    queueSave('prices', prices);
+    if (changed) saveCol();   // nur echte Änderungen (Seltenheit) gehen in den Sync, Preise bleiben lokal
+    toast('Preise aktualisiert'); draw();
   }
   V.onclick = e => {
     const t = e.target.closest('.tile'); if (!t) return;
@@ -1054,13 +1109,12 @@ async function openTcgCard(id, ctx = {}) {
   const cm = card.pricing && card.pricing.cardmarket;
   const meta = () => {
     const m = { name: card.name, set: card.set.id, setName: card.set.name, serie, num: card.localId, official: card.set.cardCount && card.set.cardCount.official, img: base, rarity: card.rarity, cardLang: lang };
-    if (cm) m.price = { trend: cm.trend ?? cm.avg ?? null, avg30: cm.avg30 ?? null, trendHolo: cm['trend-holo'] ?? null, at: cm.updated || new Date().toISOString() };
     return m;
   };
   const commit = mut => {
     const e = col.tcg[id] || { v: {}, added: new Date().toISOString() };
-    Object.assign(e, meta()); mut(e);
-    if (tcgTotal(e) === 0 && !e.note) delete col.tcg[id]; else col.tcg[id] = e;
+    Object.assign(e, meta()); mut(e); delete e.price;
+    if (tcgTotal(e) === 0 && !e.note) delete col.tcg[id]; else { col.tcg[id] = e; if (cm) setPrice(id, priceFrom(cm)); }
     saveCol(); ctx.after && ctx.after(id);
   };
   const e0 = col.tcg[id] || {};
@@ -1430,7 +1484,7 @@ async function viewPocketSet(code, q) {
       <input type="search" id="q" placeholder="Name oder Nummer">
       ${sortSel(PSORT, PSF[S.pocketSort] ? S.pocketSort : 'num')}
       ${quickSwitch('quickPocket', 'Schnellerfassung')}
-      ${nReprint ? `<label class="switch" title="Blendet Karten aus, die es schon in einem älteren Set gibt (gleiche Karte, gleiche Anzahl). Übrig bleiben die Karten, die es nur hier gibt."><input type="checkbox" data-hiderep ${S.hideReprints ? 'checked' : ''}> nur exklusive Karten <small class="muted">(${nReprint} Nachdruck${nReprint === 1 ? '' : 'e'} ausblenden)</small></label>` : ''}
+      ${nReprint ? `<label class="switch" title="Blendet Karten aus, die es schon in einem älteren Set gibt (gleiche Karte, gleiche Anzahl). Übrig bleiben die Karten, die es nur hier gibt."><input type="checkbox" data-hiderep ${S.hideReprints ? 'checked' : ''}> Nachdrucke ausblenden <small class="muted">(${nReprint})</small></label>` : ''}
       <div class="seg" id="segN" title="Auf welche Anzahl Antippen eine Karte setzt"><button type="button" data-qn="1" class="${S.quickPocketN === 1 ? 'on' : ''}">Antippen = 1</button><button type="button" data-qn="2" class="${S.quickPocketN === 1 ? '' : 'on'}">Antippen = 2</button></div>
     </div>
     <div class="grid" id="grid"></div>
@@ -1678,7 +1732,7 @@ async function viewPocketAll() {
         <select id="ftype" class="sortsel" aria-label="Kartenart"><option value="">Alle Kartenarten</option>${Object.entries(TYPES).map(([k, l]) => `<option value="${k}" ${F.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select id="fel" class="sortsel" aria-label="Typ"><option value="">Alle Typen</option>${Object.entries(EL).map(([k, l]) => `<option value="${k}" ${F.el === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <label class="switch"><input type="checkbox" id="favail" ${F.avail ? 'checked' : ''}> nur aus erhältlichen Packs</label>
-        <label class="switch" title="Nachdrucke (z. B. in Deluxepacks) zusätzlich zeigen – sie teilen sich die Anzahl mit dem Original"><input type="checkbox" id="frep" ${F.reprints ? 'checked' : ''}> Nachdrucke zeigen</label>
+        <label class="switch" title="Blendet Nachdrucke (z. B. in Deluxepacks) aus – sie teilen sich die Anzahl mit dem Original"><input type="checkbox" id="frep" ${F.reprints ? '' : 'checked'}> Nachdrucke ausblenden</label>
       </div>
     </div>
     <p class="muted" id="cnt" style="font-size:13px"></p>
@@ -1702,7 +1756,7 @@ async function viewPocketAll() {
   V.onchange = e => {
     const id = e.target.id;
     if (id === 'sort') F.sort = e.target.value; else if (id === 'fset') F.set = e.target.value; else if (id === 'ftype') F.type = e.target.value;
-    else if (id === 'fel') F.el = e.target.value; else if (id === 'favail') F.avail = e.target.checked; else if (id === 'frep') F.reprints = e.target.checked; else return;
+    else if (id === 'fel') F.el = e.target.value; else if (id === 'favail') F.avail = e.target.checked; else if (id === 'frep') F.reprints = !e.target.checked; else return;
     save(); draw();
   };
   V.onclick = e => {
@@ -1882,12 +1936,12 @@ async function viewPocketDecks() {
 async function viewPocketDeck(id) {
   const rid = ++renderId;
   if (!await pocketReady(rid)) return;
+  let deck, isNew = false;
   if (id === 'new') {
-    const d = { id: newDeckId(), name: 'Neues Deck', text: '', updated: new Date().toISOString() };
-    col.decks.push(d); saveCol();
-    history.replaceState(null, '', '#/pocket/deck/' + d.id); id = d.id;
-  }
-  const deck = col.decks.find(d => d.id === id);
+    // erst beim ersten Speichern anlegen – ein abgebrochenes „Neues Deck“ bleibt so nicht auf allen Geräten stehen
+    deck = { id: newDeckId(), name: 'Neues Deck', text: '', updated: new Date().toISOString() }; isNew = true;
+    history.replaceState(null, '', '#/pocket/deck/' + deck.id);
+  } else deck = col.decks.find(d => d.id === id);
   if (!deck) { V.innerHTML = errBox('Deck nicht gefunden.') + '<p><a class="btn" href="#/pocket/decks">‹ Alle Decks</a></p>'; return; }
   V.innerHTML = loading('Lade Kartendaten …');
   await Promise.all([pocketExtra(), loadAllDe()]);
@@ -1926,13 +1980,23 @@ async function viewPocketDeck(id) {
         }).join('')}</div>`;
   };
   let saveT;
-  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { deck.text = $('#dText', V).value; deck.name = $('#dName', V).value.trim() || 'Ohne Namen'; deck.updated = new Date().toISOString(); saveCol(); }, 500); };
+  const save = () => {
+    clearTimeout(saveT);
+    saveT = setTimeout(() => {
+      const txt = $('#dText', V), nm = $('#dName', V); if (!txt) return;
+      // immer das Deck aus der aktuellen Sammlung nehmen (ein Sync kann sie zwischendurch ersetzt haben)
+      let d = col.decks.find(x => x.id === deck.id);
+      if (!d) { if (!isNew) return; d = deck; col.decks.push(d); isNew = false; }
+      d.text = txt.value; d.name = nm.value.trim() || 'Ohne Namen'; d.updated = new Date().toISOString(); deck = d;
+      saveCol();
+    }, 500);
+  };
   $('#dText', V).oninput = () => { render(); save(); };
   $('#dName', V).oninput = save;
   V.onclick = e => {
     if (e.target.id === 'dDel') {
       if (!confirm(`Deck „${deck.name}“ löschen?`)) return;
-      clearTimeout(saveT); col.decks = col.decks.filter(d => d.id !== deck.id); saveCol(); location.hash = '#/pocket/decks'; return;
+      clearTimeout(saveT); if (!isNew) { col.decks = col.decks.filter(d => d.id !== deck.id); saveCol(); } location.hash = '#/pocket/decks'; return;
     }
     if (e.target.id === 'dWish') {
       const a = analyzeDeck($('#dText', V).value); let n = 0;

@@ -58,7 +58,7 @@ const PACK_END = {
 
 ## Neue Sets, bevor die Datenbank sie hat
 
-`extra-sets.json` enthält vorläufige Kartenlisten für Sets, die in der Pocket-Datenbank noch fehlen (aktuell Dual Fusion `C1` und Spezialpack Erste Partner `SP1`, Quelle: Serebii). Sobald die Datenbank ein Set selbst enthält, wird der Eintrag dort automatisch ignoriert. Deine Einträge bleiben erhalten, solange Set-Kürzel und Kartennummern gleich sind.
+`extra-sets.json` ergänzt, was in der Pocket-Datenbank noch fehlt – aktuell nur die Zieh-Raten und den deutschen Namen von Duale Fusion (`C1`, Raten aus Serebii abgeleitet). Datenbank-Angaben haben immer Vorrang. Ein ganz neues Set lässt sich dort mit `sets` und `cards` vorläufig eintragen; sobald die Datenbank es enthält, wird der Eintrag ignoriert. Einträge bleiben erhalten, solange Set-Kürzel und Kartennummern gleich sind.
 
 ## Datenquellen
 
