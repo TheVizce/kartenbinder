@@ -347,8 +347,6 @@ function replaceTile(key, html) {
    localStorage:  nur "kartenbinder.settings" (Ansicht/Filter)                          */
 const DB_NAME = 'kartenbinder', DB_VERSION = 1;
 const SETTINGS_KEY = 'kartenbinder.settings';
-const OLD_KEYS = { collection: 'kb.collection', dirty: 'kb.dirty', gh: 'kb.gh', ghSeen: 'kb.ghSeen', settings: 'kb.settings' };
-const OLD_CACHE_PREFIX = 'kb.c:https://api.tcgdex.net/';
 let db = null;
 
 function idbOpen() {
@@ -454,42 +452,6 @@ async function initStore() {
       idbTx('kv', 'readwrite', st => { st.delete('gh'); st.delete('ghSeen'); }).catch(() => { });
     } catch (e) { storageFail(e); }
   }
-
-  // Migration aus dem localStorage (Version vor der Umstellung)
-  const oldCol = LS.get(OLD_KEYS.collection, null);
-  const writes = [];
-  let useOld = false;
-  if (oldCol && (!stored || (oldCol.updated || '') > (stored.updated || ''))) {
-    useOld = true; stored = oldCol;
-    dirty = !!LS.get(OLD_KEYS.dirty, false);
-    writes.push(['collection', oldCol], ['dirty', dirty]);
-  }
-  if (db && writes.length) {
-    try {
-      await idbTx('kv', 'readwrite', s => { for (const [k, v] of writes) s.put(v, k); });
-      const back = await Promise.all(writes.map(([k]) => idbGet('kv', k)));
-      const verified = writes.every(([, v], i) => JSON.stringify(back[i] ?? null) === JSON.stringify(v ?? null));
-      if (!verified) throw new Error('Prüfung nach der Übernahme fehlgeschlagen');
-      if (useOld) for (const k of ['collection', 'dirty', 'ghSeen']) try { localStorage.removeItem(OLD_KEYS[k]); } catch { }
-      if (useOld) setTimeout(() => toast('Sammlung in die neue Datenbank übernommen ✓'), 600);
-    } catch (e) { storageFail(e); }  // alte Schlüssel bleiben dann unangetastet
-  } else if (db && oldCol) {
-    // Datenbank ist bereits neuer – der alte Stand ist überholt
-    for (const k of ['collection', 'dirty', 'ghSeen']) try { localStorage.removeItem(OLD_KEYS[k]); } catch { }
-  }
-  if (db) for (const k of [OLD_KEYS.gh, OLD_KEYS.ghSeen]) try { localStorage.removeItem(k); } catch { }   // alter Token/Stand des früheren Syncs
-
-  // Alter API-Zwischenspeicher (nur eigene, eindeutig erkennbare Schlüssel) – lässt sich jederzeit neu laden
-  try {
-    const ks = [];
-    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(OLD_CACHE_PREFIX)) ks.push(k); }
-    ks.forEach(k => localStorage.removeItem(k));
-  } catch { }
-
-  // Ansichts-Einstellungen unter neuen Schlüssel umziehen
-  const oldSettings = LS.get(OLD_KEYS.settings, null);
-  if (oldSettings && LS.get(SETTINGS_KEY, null) == null) { Object.assign(S, oldSettings); if (LS.set(SETTINGS_KEY, S)) try { localStorage.removeItem(OLD_KEYS.settings); } catch { } }
-  else if (oldSettings) try { localStorage.removeItem(OLD_KEYS.settings); } catch { }
 
   col = normalizeCol(stored);
   if (movePrices(col)) migratedPrices = true;
@@ -745,9 +707,12 @@ const setNavHtml = (prev, next, sec) => `<nav class="setnav" aria-label="Set wec
   + (next ? `<a href="#/${sec}/set/${encodeURIComponent(next.id)}" data-sn="1" title="Nächstes Set (→)">${esc(next.name)} ›</a>` : '<span></span>')
   + `</nav>`;
 /* Filter-Leiste mit Anzahl je Filter */
+/* Sammlungs-Filter als Auswahlliste (Optionen mit Anzahl); Auswahl geht an V._onFilter der aktuellen Ansicht */
 function filterSeg(defs, cur, counts) {
-  return defs.map(([k, l]) => `<button type="button" data-f="${k}" class="${k === cur ? 'on' : ''}">${l}${counts ? `<small>${counts[k]}</small>` : ''}</button>`).join('');
+  return defs.map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${l}${counts ? ` (${nf(counts[k])})` : ''}</option>`).join('');
 }
+const filterSel = (label = 'Anzeigen') => `<select id="segF" class="sortsel" aria-label="${label}" title="${label}"></select>`;
+V.addEventListener('change', e => { if (e.target.id === 'segF' && V._onFilter) V._onFilter(e.target.value); });
 const sortSel = (opts, cur) => `<select id="sort" class="sortsel" aria-label="Sortieren" title="Sortieren">${opts.map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>↕ ${l}</option>`).join('')}</select>`;
 const wishBtn = on => `<button type="button" class="btn wishbtn ${on ? 'on' : ''}" data-wish>${on ? '★ Auf der Wunschliste' : '☆ Auf die Wunschliste'}</button>`;
 async function copyText(t) {
@@ -774,7 +739,7 @@ function route(opt) {
   for (const a of document.querySelectorAll('.tabs a')) a.classList.toggle('on', a.dataset.sec === sec);
   const subOn = sub === 'set' ? (sec === 'tcg' ? 'sets' : '') : sub === 'deck' ? 'decks' : sub;
   $('#subnav').innerHTML = SUB[sec].map(([k, l]) => `<a href="#/${sec}${k ? '/' + k : ''}" class="${k === subOn ? 'on' : ''}">${l}</a>`).join('');
-  V.onclick = null; V.oninput = null; V.onchange = null;
+  V.onclick = null; V.oninput = null; V.onchange = null; V._onFilter = null;
   if (!(opt && opt.keepScroll)) window.scrollTo(0, 0);
   if (sec === 'tcg') {
     if (sub === 'sets') viewTcgSets();
@@ -998,7 +963,7 @@ async function viewTcgSet(id) {
     </section>
     <div class="toolbar">
       <div class="seg" id="segV"><button type="button" data-v="grid" class="${S.tcgView !== 'binder' ? 'on' : ''}">▦ Raster</button><button type="button" data-v="binder" class="${S.tcgView === 'binder' ? 'on' : ''}">📖 Binder</button></div>
-      <div class="gridopts" id="gridopts"><div class="seg" id="segF"></div>
+      <div class="gridopts" id="gridopts">${filterSel()}
       <input type="search" id="q" placeholder="Name oder Nummer">
       ${sortSel(TSORT, TSF[S.tcgSort] ? S.tcgSort : 'num')}</div>
       <div class="binderopts" id="binderopts"><select id="bsize" class="sortsel" aria-label="Taschen pro Seite">${[4, 9, 12].map(n => `<option value="${n}" ${+S.binderSize === n ? 'selected' : ''}>${n}er-Seiten</option>`).join('')}</select></div>
@@ -1041,14 +1006,14 @@ async function viewTcgSet(id) {
   V.onclick = e => {
     const vb = e.target.closest('[data-v]');
     if (vb) { S.tcgView = vb.dataset.v; saveSettings(); for (const b of $('#segV', V).children) b.classList.toggle('on', b === vb); grid(); return; }
-    const sb = e.target.closest('[data-f]');
-    if (sb) { st.f = S.tcgF = sb.dataset.f; saveSettings(); grid(); return; }
+
     const t = e.target.closest('.tile'); if (!t) return;
     const c = byId.get(t.dataset.key);
     const after = k => { const x = byId.get(k); if (x) replaceTile(k, tileFor(x)); head(); if (S.tcgView !== 'binder') seg(); else grid(); };
     if (S.quickTcg && tcgQuickToggle(c.id, meta(c))) { after(c.id); return; }
     openTcgCard(c.id, { lang, serie, after, list: visibleKeys() });
   };
+  V._onFilter = f => { st.f = S.tcgF = f; saveSettings(); grid(); };
   head(); grid();
   tcgCatalog(S.tcgLang).then(cat => {
     if (rid !== renderId) return;
@@ -1480,7 +1445,7 @@ async function viewPocketSet(code, q) {
     </section>
     <section class="packs" id="packs"></section>
     <div class="toolbar">${groupChips()}
-      <div class="seg" id="segF"></div>
+      ${filterSel()}
       <input type="search" id="q" placeholder="Name oder Nummer">
       ${sortSel(PSORT, PSF[S.pocketSort] ? S.pocketSort : 'num')}
       ${quickSwitch('quickPocket', 'Schnellerfassung')}
@@ -1542,13 +1507,13 @@ async function viewPocketSet(code, q) {
     if (qn) { S.quickPocketN = +qn.dataset.qn; saveSettings(); for (const b of $('#segN', V).children) b.classList.toggle('on', b === qn); return; }
     const pk = e.target.closest('[data-pack]');
     if (pk) { st.pack = pk.dataset.pack === st.pack ? '' : pk.dataset.pack; packs(); grid(); return; }
-    const sb = e.target.closest('[data-f]');
-    if (sb) { st.f = S.pocketF = sb.dataset.f; saveSettings(); grid(); return; }
+
     const t = e.target.closest('.tile'); if (!t) return;
     const key = t.dataset.key;
     if (S.quickPocket && pocketQuick(key)) { refresh(key); return; }
     openPocketCard(key, refresh, visibleKeys());
   };
+  V._onFilter = f => { st.f = S.pocketF = f; saveSettings(); grid(); };
   head(); packs(); grid();
 }
 
@@ -1725,7 +1690,7 @@ async function viewPocketAll() {
       <input type="search" id="q" placeholder="Name (deutsch oder englisch)"> <select id="sort" class="sortsel" aria-label="Sortieren">${SORT.map(([k, l]) => `<option value="${k}" ${F.sort === k ? 'selected' : ''}>↕ ${l}</option>`).join('')}</select>
       <button class="btn" type="button" id="reset">Filter zurücksetzen</button></div>
     <div class="panel fpanel">
-      <div class="frow"><span class="lbl">Sammlung</span><div class="seg" id="segF"></div></div>
+      <div class="frow"><span class="lbl">Sammlung</span>${filterSel('Sammlung')}</div>
       <div class="frow"><span class="lbl">Seltenheit</span><div class="chips" id="rar">${rarsPresent.map(r => `<button type="button" class="chip" data-rar="${r}" title="${esc(RAR[r] ? RAR[r][3] : r)}">${rarIcon(r)}${r === 'SAR' ? ' <small>Spezial</small>' : ''}</button>`).join('')}</div></div>
       <div class="frow"><span class="lbl">Weitere</span>
         <select id="fset" class="sortsel" aria-label="Set"><option value="">Alle Sets</option>${ordered.slice().reverse().map(x => `<option value="${esc(x.code)}" ${F.set === x.code ? 'selected' : ''}>${esc(x.code)} · ${esc(setTitle(x))}</option>`).join('')}</select>
@@ -1762,12 +1727,13 @@ async function viewPocketAll() {
   V.onclick = e => {
     if (e.target.id === 'more') { st.limit += 240; draw(true); return; }
     if (e.target.id === 'reset') { Object.assign(F, { own: 'all', rar: [], set: '', el: '', type: '', avail: false, reprints: false }); save(); viewPocketAll(); return; }
-    const f = e.target.closest('[data-f]'); if (f) { F.own = f.dataset.f; save(); draw(); return; }
+
     const r = e.target.closest('[data-rar]'); if (r) { const x = r.dataset.rar; F.rar = F.rar.includes(x) ? F.rar.filter(y => y !== x) : [...F.rar, x]; save(); draw(); return; }
     const tl = e.target.closest('.tile'); if (!tl) return;
     const key = tl.dataset.key;
     openPocketCard(key, k => { const c = P.byKey[k]; if (c) replaceTile(k, tileOf(c)); }, visibleKeys());
   };
+  V._onFilter = f => { F.own = f; save(); draw(); };
   draw();
   loadAllDe().then(() => { if (rid === renderId) draw(true); });
 }
