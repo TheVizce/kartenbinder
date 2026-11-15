@@ -1316,6 +1316,9 @@ const PACK_END = {
   'B4b|*': { until: '2026-10-29T01:59:00+01:00' },   // Deluxepack: Mega – bis 29.10.2026, 01:59 Uhr
 };
 const packEnd = (code, p) => PACK_END[code + '|' + p] || PACK_END[code + '|*'] || null;
+/* Promo-„Packs“ (Vol. 1, 2 …) sind Event-/Shop-Belohnungen, keine Booster, die man frei öffnen kann */
+const isPromoSet = code => /^PROMO/.test(code);
+const boosterOpen = (code, p) => !isPromoSet(code) && packOpen(code, p);
 const packOpen = (code, p) => { const e = packEnd(code, p); return !e || (!!e.until && Date.now() < Date.parse(e.until)); };
 const fmtEnd = iso => new Date(iso).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr';
 function packAvail(code, p) {
@@ -1622,7 +1625,7 @@ function openPocketCard(key, after, list) {
           ${twinsOf(c).length ? `<dt>Auch in</dt><dd>${twinsOf(c).map(t => `<a href="#/pocket/set/${encodeURIComponent(t.set)}" data-close>${esc(setTitle(P.setMap[t.set] || { code: t.set }))}</a> #${t.number}`).join(', ')}<br><span class="muted" style="font-size:12px">dieselbe Karte – die Anzahl gilt für alle</span></dd>` : ''}
         </dl>
         <div class="sec-t">Ziehbar aus</div>
-        <div class="packlist">${packs.length ? packs.map(p => { const av = packAvail(c.set, p);
+        <div class="packlist">${isPromoSet(c.set) ? `<div><span>Promo-Karte – über Events, Missionen oder den Shop${packs.length ? ` (${packs.map(p => esc(p)).join(', ')})` : ''}</span></div>` : packs.length ? packs.map(p => { const av = packAvail(c.set, p);
           return `<div><span>${esc(packName(c.set, p))}${av && !av.gone ? '<br>' + availTag(av) : ''}</span>${av && av.gone ? availTag(av) : hasRates ? `<b title="Wahrscheinlichkeit, diese Karte in einem Pack zu ziehen">${pct(cardChance(c, p))} pro Pack</b>` : ''}</div>`; }).join('') : '<div><span>Nicht aus Boostern – Promo, Event oder Shop</span></div>'}</div>
         ${hasRates && packs.length ? `<p class="muted" style="font-size:12px;margin:8px 0 0">${(() => {
           const open = packs.filter(p => packOpen(c.set, p));
@@ -1677,7 +1680,7 @@ async function viewPocketAll() {
     count: (a, b) => pc(b.key) - pc(a.key) || SF.set(a, b),
   };
   const sq = t => t.toLowerCase().replace(/[’']/g, '').replace(/[-\s]+/g, ' ');
-  const canOpen = c => (P.twins.get(ck(c.key)) || [c]).some(x => (x.packs || []).some(p => packOpen(x.set, p)));
+  const canOpen = c => (P.twins.get(ck(c.key)) || [c]).some(x => (x.packs || []).some(p => boosterOpen(x.set, p)));
   const base = () => {
     const q = sq(st.s.trim()), rar = new Set(F.rar);
     return P.cards.filter(c => (F.reprints || ck(c.key) === c.key)
@@ -1696,7 +1699,7 @@ async function viewPocketAll() {
         <select id="fset" class="sortsel" aria-label="Set"><option value="">Alle Sets</option>${ordered.slice().reverse().map(x => `<option value="${esc(x.code)}" ${F.set === x.code ? 'selected' : ''}>${esc(x.code)} · ${esc(setTitle(x))}</option>`).join('')}</select>
         <select id="ftype" class="sortsel" aria-label="Kartenart"><option value="">Alle Kartenarten</option>${Object.entries(TYPES).map(([k, l]) => `<option value="${k}" ${F.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select id="fel" class="sortsel" aria-label="Typ"><option value="">Alle Typen</option>${Object.entries(EL).map(([k, l]) => `<option value="${k}" ${F.el === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <label class="switch"><input type="checkbox" id="favail" ${F.avail ? 'checked' : ''}> nur aus erhältlichen Packs</label>
+        <label class="switch" title="Nur Karten, die man aus Booster-Packs ziehen kann, die es aktuell gibt – ohne Promo-Karten"><input type="checkbox" id="favail" ${F.avail ? 'checked' : ''}> nur aus erhältlichen Packs</label>
         <label class="switch" title="Blendet Nachdrucke (z. B. in Deluxepacks) aus – sie teilen sich die Anzahl mit dem Original"><input type="checkbox" id="frep" ${F.reprints ? '' : 'checked'}> Nachdrucke ausblenden</label>
       </div>
     </div>
@@ -1780,7 +1783,7 @@ function bestSource(prints) {
 function sourceText(prints) {
   const b = bestSource(prints);
   if (b) return `${esc(packName(b.k.set, b.p))} · ${pct(b.ch)}/Pack`;
-  return prints.some(k => (k.packs || []).length) ? 'in keinem erhältlichen Pack' : 'Promo / Event';
+  return prints.some(k => !isPromoSet(k.set) && (k.packs || []).length) ? 'in keinem erhältlichen Pack' : 'Promo / Event';
 }
 
 async function viewPocketWish() {
