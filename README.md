@@ -33,7 +33,7 @@ Bis 02.11.2026 lag die Sammlung als `sammlung.json` in diesem öffentlichen Repo
 - Alle Sets inkl. Promos, Fortschritt gesamt, pro Set und pro Seltenheit (◆ ★ ✦ ♛)
 - Pro Karte: aus welchem Pack sie kommt und mit welcher Wahrscheinlichkeit pro Pack, Pack-Punkte-Kosten, Tauschkosten
 - Pro Pack: Chance auf mindestens eine neue Karte, Ø neue Karten pro Pack, Pack-Punkte für den Rest
-- **Pack-Berater:** Rangliste, welches Pack du als Nächstes öffnen solltest
+- **Pack-Berater:** Rangliste, welches Pack du als Nächstes öffnen solltest – auch mit Modus „Pack-Punkte“: welche fehlenden Karten mit Pack-Punkten günstiger sind als über Packs
 - Schnellerfassung: Antippen setzt eine Karte auf 1 oder 2 (einstellbar), nochmal antippen auf 0. Mehr über die Kartenansicht.
 - Filter: Alle, Habe ich, Fehlen, 1 von 2, Zum Tauschen, ★ Wunsch – jeweils mit Anzahl. Sortieren nach Nummer, Name, Seltenheit oder Anzahl.
 - **Decks:** Deckliste einfügen (Anzahl, Name, optional Set + Nummer, deutsch oder englisch). Das Tool zeigt, welche Karten du hast – auch in anderer Version –, was fehlt, aus welchem Pack es kommt und was es an Pack-Punkten kostet. Fehlende Karten lassen sich mit einem Klick auf die Wunschliste setzen.
@@ -65,7 +65,7 @@ const PACK_END = {
 - [TCGdex](https://tcgdex.dev) – Karten, Bilder, Preise (Cardmarket)
 - [pokemon-tcg-pocket-database](https://github.com/flibustier/pokemon-tcg-pocket-database) – Pocket-Packs, Zieh-Raten, Pack-Punkte
 - [Serebii](https://www.serebii.net/tcgpocket/) – vorläufige Kartenlisten und Raten neuer Sets (`extra-sets.json`)
-- [PokeAPI](https://github.com/PokeAPI/pokeapi) – deutsche Pokémon-Namen (`pokemon-namen.json`) für Pocket-Karten, zu denen TCGdex noch keine deutschen Daten hat
+- Deutsche Kartennamen: `cards.de` aus der Pocket-Datenbank (offizielle Namen inkl. Trainer)
 
 Neue Sets erscheinen automatisch, sobald die Datenquellen aktualisiert sind – am Tool muss nichts geändert werden.
 
