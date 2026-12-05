@@ -1642,7 +1642,7 @@ function openPocketCard(key, after, list) {
         <dl class="kv">
           <dt>Set</dt><dd><a href="#/pocket/set/${encodeURIComponent(c.set)}" data-close>${esc(setTitle(set))}</a> · #${c.number}</dd>
           <dt>Seltenheit</dt><dd>${rarIcon(c.rarity)} ${esc(RAR[c.rarity] ? RAR[c.rarity][3] : c.rarity)}</dd>
-          ${r.points ? `<dt>Mit Pack-Punkten</dt><dd>${nf(r.points)} Punkte${n < 2 && !isPromoSet(c.set) ? `<br><span class="muted" style="font-size:12px">${ratioTxt(ptsValue(c))}</span>` : ''}</dd>` : ''}
+          ${r.points ? `<dt>Mit Pack-Punkten</dt><dd>${nf(r.points)} Punkte${n < 1 && !isPromoSet(c.set) ? `<br><span class="muted" style="font-size:12px">${planTxt(c)}</span>` : ''}</dd>` : ''}
           <dt>Tauschen</dt><dd>${r.tradeable === false ? 'nicht tauschbar' : r.tradePrice ? nf(r.tradePrice) + ' Shinedust' : 'ohne Shinedust'}</dd>
           ${twinsOf(c).length ? `<dt>Auch in</dt><dd>${twinsOf(c).map(t => `<a href="#/pocket/set/${encodeURIComponent(t.set)}" data-close>${esc(setTitle(P.setMap[t.set] || { code: t.set }))}</a> #${t.number}`).join(', ')}<br><span class="muted" style="font-size:12px">dieselbe Karte – die Anzahl gilt für alle</span></dd>` : ''}
         </dl>
@@ -1810,7 +1810,29 @@ function ptsValue(c) {
   const drawPts = b && b.ch > 0 ? 5 / b.ch : Infinity;
   return { cost, drawPts, ratio: drawPts / cost, b };
 }
-const ratioTxt = v => !v ? '' : v.ratio === Infinity ? 'nur noch per Pack-Punkte oder Tausch' : v.ratio >= 1.15 ? `lohnt sich: ≈ ${v.ratio.toLocaleString('de-DE', { maximumFractionDigits: 1 })}× günstiger als ziehen` : v.ratio >= 0.85 ? 'etwa gleich teuer wie ziehen' : `lieber ziehen (≈ ${nf(Math.round(v.drawPts))} Punkte über Packs)`;
+/* Plan für fehlende Karten: Packs öffnen (5 Punkte pro Pack) und mit Punkten kaufen, sobald sie reichen –
+   falls die Karte bis dahin nicht gezogen wurde. Ø Packs = Σ_{k<N} (1-p)^k = (1-(1-p)^N)/p. */
+function ptsPlan(c) {
+  const v = ptsValue(c); if (!v) return null;
+  if (v.ratio === Infinity) return { v };
+  const { k, p, ch } = v.b, cost = (P.rar[k.rarity] || {}).points || v.cost, N = Math.ceil(cost / 5);
+  const exp = (1 - (1 - ch) ** N) / ch;
+  // weitere fehlende Karten derselben Seltenheitsgruppe (◆, ★ …) im selben Pack desselben Sets
+  const grp = grpOf(c.rarity), others = [];
+  for (const x of P.bySet[k.set] || []) {
+    if (x.key === k.key || ck(x.key) === ck(c.key) || !(x.packs || []).includes(p) || pc(x.key) > 0 || grpOf(x.rarity) !== grp) continue;
+    if (others.some(o => ck(o.key) === ck(x.key))) continue;
+    const pts = (P.rar[x.rarity] || {}).points; if (pts) others.push({ key: x.key, pts });
+  }
+  return { v, k, p, N, exp, others, allN: Math.ceil((cost + others.reduce((t, o) => t + o.pts, 0)) / 5) };
+}
+function planTxt(c) {
+  const pl = ptsPlan(c); if (!pl) return '';
+  if (!pl.k) return 'Aus keinem erhältlichen Pack mehr ziehbar – nur noch mit vorhandenen Pack-Punkten oder per Tausch.';
+  const set = P.setMap[pl.k.set] || { code: pl.k.set }, f = pl.v.ratio.toLocaleString('de-DE', { maximumFractionDigits: 1 });
+  return `<b>Plan:</b> ${esc(packName(pl.k.set, pl.p))} öffnen und kaufen, sobald die Punkte reichen – spätestens nach ${nf(pl.N)} Packs, im Schnitt hast du die Karte nach ≈ ${nf(Math.round(pl.exp))} Packs (nur ziehen: ≈ ${nf(Math.round(1 / pl.v.b.ch))}). Vorhandene Punkte in ${esc(setTitle(set))} verkürzen das${pl.v.ratio >= 1.15 ? `; reichen sie schon, sofort kaufen (≈ ${f}× günstiger als ziehen)` : ''}.`
+    + (pl.others.length ? `<br>Für alle ${pl.others.length + 1} fehlenden ${GROUPS.find(g => g[0] === grpOf(c.rarity))?.[1] || 'Karten'} aus diesem Pack (${pl.others.map(o => '#' + P.byKey[o.key].number).join(', ')} und diese) reichen die Punkte spätestens nach ${nf(pl.allN)} Packs – gezogene Karten musst du nicht mehr kaufen.` : '');
+}
 function sourceText(prints) {
   const b = bestSource(prints);
   if (b) return `${esc(packName(b.k.set, b.p))} · ${pct(b.ch)}/Pack`;
