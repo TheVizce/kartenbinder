@@ -37,6 +37,7 @@ Bis 02.11.2026 lag die Sammlung als `sammlung.json` in diesem öffentlichen Repo
 - Schnellerfassung: Antippen setzt eine Karte auf 1 oder 2 (einstellbar), nochmal antippen auf 0. Mehr über die Kartenansicht.
 - Filter: Alle, Habe ich, Fehlen, 1 von 2, Zum Tauschen, ★ Wunsch – jeweils mit Anzahl. Sortieren nach Nummer, Name, Seltenheit oder Anzahl.
 - **Decks:** Deckliste einfügen (Anzahl, Name, optional Set + Nummer, deutsch oder englisch). Das Tool zeigt, welche Karten du hast – auch in anderer Version –, was fehlt, aus welchem Pack es kommt und was es an Pack-Punkten kostet. Fehlende Karten lassen sich mit einem Klick auf die Wunschliste setzen.
+- **Fokus:** Fokus-Sammlungen aus dem Spiel von Hand eintragen (eine Anforderung pro Zeile: genaue Karte, irgendeine Karte mit dem Namen, Name + Set, mehrere Karten mit „/“ wenn eine reicht, Anzahl davor). Das Tool zeigt den Fortschritt aus deiner Sammlung und wo du fehlende Karten bekommst.
 - **Wunschliste:** Karten mit ☆ markieren. Eigene Übersicht mit Bezugsquelle, Suchliste zum Kopieren, und der Pack-Berater kann nach Wunschkarten sortieren.
 
 **Überall**

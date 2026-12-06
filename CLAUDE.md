@@ -2,7 +2,7 @@
 
 ## Dieses Tool
 - Repo ist öffentlich (für GitHub Pages). Sammlungsdaten gehören **nicht** ins Repo, nur nach `tool-daten` über den Sync. IndexedDB `kartenbinder`, localStorage-Präfix `kartenbinder.` (früher `kb.`, wird nicht mehr gelesen).
-- Sync: Ordner `kartenbinder/` (16 Teildateien). `collections: tcg, pocket, wishTcg, wishPocket` (geteilte Maps), `decks` (array), Feld `updated`; `firstSync: 'cloud'`.
+- Sync: Ordner `kartenbinder/` (16 Teildateien). `collections: tcg, pocket, wishTcg, wishPocket` (geteilte Maps), `decks`, `focus` (arrays, ID-Feld `id`), Feld `updated`; `firstSync: 'cloud'`.
 - `SYNC.changed()` über `scheduleAutoSync()`. TCG Pocket ist Standard-Route und erster Reiter.
 
 ## Gemeinsame Regeln für alle Tools unter thevizce.github.io
