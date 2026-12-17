@@ -1813,7 +1813,8 @@ function bestSource(prints) {
    Über 1 = mit Punkten günstiger als ziehen. Infinity = aus keinem erhältlichen Pack mehr ziehbar. */
 function ptsValue(c) {
   const cost = (P.rar[c.rarity] || {}).points; if (!cost) return null;
-  const b = bestSource(P.twins.get(ck(c.key)) || [c]);
+  const tw = P.twins.get(ck(c.key)) || [c], b = bestSource(tw);
+  if (!b && noRates(tw)) return null;
   const drawPts = b && b.ch > 0 ? 5 / b.ch : Infinity;
   return { cost, drawPts, ratio: drawPts / cost, b };
 }
@@ -1838,11 +1839,14 @@ function planTxt(c) {
   if (!pl.k) return 'Aus keinem erhältlichen Pack mehr ziehbar – nur noch mit vorhandenen Pack-Punkten oder per Tausch.';
   const set = P.setMap[pl.k.set] || { code: pl.k.set }, f = pl.v.ratio.toLocaleString('de-DE', { maximumFractionDigits: 1 });
   return `<b>Plan:</b> ${esc(packName(pl.k.set, pl.p))} öffnen und kaufen, sobald die Punkte reichen – spätestens nach ${nf(pl.N)} Packs, im Schnitt hast du die Karte nach ≈ ${nf(Math.round(pl.exp))} Packs (nur ziehen: ≈ ${nf(Math.round(1 / pl.v.b.ch))}). Vorhandene Punkte in ${esc(setTitle(set))} verkürzen das${pl.v.ratio >= 1.15 ? `; reichen sie schon, sofort kaufen (≈ ${f}× günstiger als ziehen)` : ''}.`
-    + (pl.others.length ? `<br>Für alle ${pl.others.length + 1} fehlenden ${GROUPS.find(g => g[0] === grpOf(c.rarity))?.[1] || 'Karten'} aus diesem Pack (${pl.others.map(o => '#' + P.byKey[o.key].number).join(', ')} und diese) reichen die Punkte spätestens nach ${nf(pl.allN)} Packs – gezogene Karten musst du nicht mehr kaufen.` : '');
+    + (pl.others.length && pl.others.length <= 5 ? `<br>Für alle ${pl.others.length + 1} fehlenden ${GROUPS.find(g => g[0] === grpOf(c.rarity))?.[1] || 'Karten'} aus diesem Pack (${pl.others.map(o => '#' + P.byKey[o.key].number).join(', ')} und diese) reichen die Punkte spätestens nach ${nf(pl.allN)} Packs – gezogene Karten musst du nicht mehr kaufen.` : '');
 }
+// Druck aus einem erhältlichen Pack, für dessen Set es noch keine Zieh-Raten gibt (neues Set)
+const noRates = prints => prints.find(k => !isPromoSet(k.set) && !P.pull[k.set] && (k.packs || []).some(p => packOpen(k.set, p)));
 function sourceText(prints) {
   const b = bestSource(prints);
   if (b) return `${esc(packName(b.k.set, b.p))} · ${pct(b.ch)}/Pack`;
+  const nr = noRates(prints); if (nr) return `${esc(packName(nr.set, nr.packs[0]))} · Zieh-Raten noch unbekannt`;
   return prints.some(k => !isPromoSet(k.set) && (k.packs || []).length) ? 'in keinem erhältlichen Pack' : 'Promo / Event';
 }
 
