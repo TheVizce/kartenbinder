@@ -471,7 +471,9 @@ function getJSON(url, { cache = 0 } = {}) {
   if (memo.has(url)) return memo.get(url);
   const p = (async () => {
     if (cache && db) { try { const c = await idbGet('cache', url); if (c && Date.now() - c.t < cache) return c.d; } catch { } }
-    const r = await fetch(url);
+    // Pocket-Datenbank: beim Browser-Cache immer nachfragen (jsDelivr erlaubt sonst bis zu 7 Tage alte Dateien,
+    // besonders in der Home-Bildschirm-App). Unverändert kommt nur ein kurzes „304“ zurück.
+    const r = await fetch(url, url.startsWith(PDB) ? { cache: 'no-cache' } : undefined);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const d = await r.json();
     if (cache && db) idbTx('cache', 'readwrite', s => { s.put({ t: Date.now(), d }, url); }).catch(() => { });
